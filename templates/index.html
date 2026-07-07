@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mixtape</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: "Segoe UI", system-ui, sans-serif;
+      background: #0f0f12;
+      color: #e8e8ec;
+      min-height: 100vh;
+      padding: 2rem;
+    }
+    h1 { font-size: 2rem; margin-bottom: 0.25rem; }
+    .subtitle { color: #888; margin-bottom: 2rem; }
+    .grid { display: grid; grid-template-columns: 280px 1fr; gap: 1.5rem; max-width: 1100px; }
+    @media (max-width: 768px) { .grid { grid-template-columns: 1fr; } }
+    .panel {
+      background: #1a1a22;
+      border: 1px solid #2a2a35;
+      border-radius: 12px;
+      padding: 1.25rem;
+    }
+    .panel h2 { font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.06em; color: #888; margin-bottom: 1rem; }
+    label { display: block; font-size: 0.8rem; color: #aaa; margin-bottom: 0.35rem; }
+    select, input, button {
+      width: 100%;
+      padding: 0.6rem 0.75rem;
+      border-radius: 8px;
+      border: 1px solid #333;
+      background: #12121a;
+      color: #fff;
+      font-size: 0.95rem;
+      margin-bottom: 0.75rem;
+    }
+    button {
+      background: #6c5ce7;
+      border: none;
+      cursor: pointer;
+      font-weight: 600;
+      margin-bottom: 0.5rem;
+    }
+    button:hover { background: #7d6ff0; }
+    button.secondary { background: #2a2a35; }
+    button.secondary:hover { background: #35354a; }
+    .output {
+      background: #12121a;
+      border: 1px solid #2a2a35;
+      border-radius: 8px;
+      padding: 1rem;
+      min-height: 400px;
+      overflow: auto;
+      font-family: "Cascadia Code", Consolas, monospace;
+      font-size: 0.82rem;
+      line-height: 1.5;
+      white-space: pre-wrap;
+    }
+    .card { background: #1e1e28; border-radius: 8px; padding: 0.75rem 1rem; margin-bottom: 0.5rem; }
+    .card strong { color: #a29bfe; }
+    .err { color: #ff6b6b; }
+    .ok { color: #51cf66; }
+    .status { font-size: 0.8rem; margin-top: 0.5rem; }
+  </style>
+</head>
+<body>
+  <h1>🎵 Mixtape</h1>
+  <p class="subtitle">Social music app — live demo UI</p>
+
+  <div class="grid">
+    <div class="panel">
+      <h2>Controls</h2>
+      <label>Logged in as</label>
+      <select id="user"></select>
+
+      <label>Search songs</label>
+      <input id="searchQ" placeholder="e.g. Crown, Harlem, rap" value="Crown" />
+
+      <button onclick="doSearch()">Search</button>
+      <button onclick="doListeningNow()">Friends Listening Now</button>
+      <button onclick="doActivity()">Activity Feed</button>
+      <button onclick="doStreak()">My Streak</button>
+      <button onclick="doNotifications()">My Notifications</button>
+
+      <label style="margin-top:0.5rem">Playlist</label>
+      <select id="playlist"></select>
+      <button onclick="doPlaylist()">View Playlist Songs</button>
+
+      <label>Rate a song (score 1–5)</label>
+      <select id="song"></select>
+      <input id="score" type="number" min="1" max="5" value="5" />
+      <button onclick="doRate()">Rate Song</button>
+      <button class="secondary" onclick="doListen()">Listen to Song</button>
+
+      <p class="status" id="status"></p>
+    </div>
+
+    <div class="panel">
+      <h2>Results</h2>
+      <div class="output" id="output">Loading...</div>
+    </div>
+  </div>
+
+  <script>
+    let users = [], playlists = [], songs = [];
+
+    function setStatus(msg, ok = true) {
+      const el = document.getElementById("status");
+      el.textContent = msg;
+      el.className = "status " + (ok ? "ok" : "err");
+    }
+
+    function show(data) {
+      document.getElementById("output").textContent = JSON.stringify(data, null, 2);
+    }
+
+    function showCards(items, fmt) {
+      const out = document.getElementById("output");
+      if (!items || !items.length) {
+        out.innerHTML = '<span class="err">No results</span>';
+        return;
+      }
+      out.innerHTML = items.map(fmt).join("");
+    }
+
+    async function api(path, opts) {
+      const res = await fetch(path, opts);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || res.statusText);
+      return data;
+    }
+
+    function userId() { return document.getElementById("user").value; }
+
+    async function init() {
+      try {
+        const data = await api("/demo/bootstrap");
+        users = data.users;
+        playlists = data.playlists;
+        songs = data.songs;
+
+        document.getElementById("user").innerHTML = users.map(u =>
+          `<option value="${u.id}">${u.username} (streak: ${u.streak})</option>`
+        ).join("");
+        document.getElementById("playlist").innerHTML = playlists.map(p =>
+          `<option value="${p.id}">${p.name}</option>`
+        ).join("");
+        document.getElementById("song").innerHTML = songs.map(s =>
+          `<option value="${s.id}">${s.title} — ${s.artist}</option>`
+        ).join("");
+
+        setStatus("Connected — server is running");
+        show({ message: "Pick an action on the left to explore the API.", users, playlists });
+      } catch (e) {
+        document.getElementById("output").innerHTML = `<span class="err">Cannot reach server: ${e.message}</span>`;
+        setStatus("Server not reachable", false);
+      }
+    }
+
+    async function doSearch() {
+      const q = document.getElementById("searchQ").value.trim();
+      if (!q) return setStatus("Enter a search term", false);
+      try {
+        const data = await api(`/songs/search?q=${encodeURIComponent(q)}`);
+        setStatus(`Found ${data.count} song(s)`);
+        showCards(data.results, s => `<div class="card"><strong>${s.title}</strong> by ${s.artist}<br><small>${(s.tags||[]).join(", ") || "no tags"}</small></div>`);
+      } catch (e) { setStatus(e.message, false); }
+    }
+
+    async function doListeningNow() {
+      try {
+        const data = await api(`/feed/${userId()}/listening-now`);
+        setStatus(`${data.count} friend(s) listening now`);
+        showCards(data.feed, f => `<div class="card"><strong>${f.friend.username}</strong> → ${f.song.title}<br><small>${f.listened_at}</small></div>`);
+      } catch (e) { setStatus(e.message, false); }
+    }
+
+    async function doActivity() {
+      try {
+        const data = await api(`/feed/${userId()}/activity`);
+        setStatus(`${data.count} recent events`);
+        showCards(data.feed, f => `<div class="card"><strong>${f.friend.username}</strong> → ${f.song.title}</div>`);
+      } catch (e) { setStatus(e.message, false); }
+    }
+
+    async function doStreak() {
+      try {
+        const data = await api(`/users/${userId()}/streak`);
+        setStatus(`Streak: ${data.streak}`);
+        show(data);
+      } catch (e) { setStatus(e.message, false); }
+    }
+
+    async function doNotifications() {
+      try {
+        const data = await api(`/users/${userId()}/notifications`);
+        setStatus(`${data.count} notification(s)`);
+        showCards(data.notifications, n => `<div class="card"><strong>[${n.type}]</strong> ${n.body}</div>`);
+      } catch (e) { setStatus(e.message, false); }
+    }
+
+    async function doPlaylist() {
+      const id = document.getElementById("playlist").value;
+      try {
+        const data = await api(`/playlists/${id}/songs`);
+        setStatus(`${data.count} songs in playlist`);
+        showCards(data.songs, s => `<div class="card"><strong>${s.title}</strong> — ${s.artist}</div>`);
+      } catch (e) { setStatus(e.message, false); }
+    }
+
+    async function doRate() {
+      const songId = document.getElementById("song").value;
+      const score = parseInt(document.getElementById("score").value, 10);
+      try {
+        const data = await api(`/songs/${songId}/rate`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ user_id: userId(), score }),
+        });
+        setStatus(`Rated ${score}/5 — sharer gets notified`);
+        show(data);
+      } catch (e) { setStatus(e.message, false); }
+    }
+
+    async function doListen() {
+      const songId = document.getElementById("song").value;
+      try {
+        const data = await api(`/songs/${songId}/listen`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ user_id: userId() }),
+        });
+        setStatus("Listening event recorded — streak updated");
+        show(data);
+      } catch (e) { setStatus(e.message, false); }
+    }
+
+    init();
+  </script>
+</body>
+</html>
